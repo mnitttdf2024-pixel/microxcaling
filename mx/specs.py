@@ -80,6 +80,7 @@ class MxSpecs(collections.UserDict):
         # Added new mode RNE (round to nearest, round ties to nearest even) for float32 to bfloat16 quantization
         defaults = {
             "scale_bits": 0,
+            "scale_elem_format": None,
 
             "w_elem_format": None,
             "a_elem_format": None,
@@ -121,6 +122,7 @@ class MxSpecs(collections.UserDict):
 
         self.help_strings = {
             "scale_bits": "Bits (sign + magnitude) to use for shared exponent/scale",
+            "scale_elem_format": "Element format for scale factor (e.g., fp8_e5m3). Overrides scale_bits when set",
             "w_elem_format": "Weight MX elem format, one of {fp8_e5m2, fp8_e4m3, "
                              "fp6_e3m2, fp6_e2m3, fp4_e2m1, int8, int4}",
             "a_elem_format": "Activation MX elem format. See w_elem_format",

@@ -33,6 +33,7 @@ class ElemFormat(Enum):
     fp16 = 9
     bfloat16 = 10
     bf16 = 10
+    fp8_e5m3 = 11
 
     @staticmethod
     def from_str(s):
@@ -110,13 +111,18 @@ def _get_format_params(fmt):
     elif fmt == ElemFormat.bfloat16:
         ebits, mbits = 8, 9
         emax = 2**(ebits - 1) - 1
+    elif fmt == ElemFormat.fp8_e5m3:
+        ebits, mbits = 5, 5
+        emax = 2**(ebits - 1) - 1
     else:
         raise Exception("Unknown element format %s" % fmt)
-    
-    if fmt != ElemFormat.fp8_e4m3:
-        max_norm = 2**emax * float(2**(mbits-1) - 1) / 2**(mbits-2)
+
+    if fmt == ElemFormat.fp8_e4m3:
+        max_norm = 2**emax * 1.75  # FP8 e4m3 has custom max_norm
+    elif fmt == ElemFormat.fp8_e5m3:
+        max_norm = 2**emax * 1.75  # E5M3 scale: 2^15 * 1.75 = 57344
     else:
-        max_norm = 2**emax * 1.75  # FP8 has custom max_norm
+        max_norm = 2**emax * float(2**(mbits-1) - 1) / 2**(mbits-2)
 
     min_norm = _get_min_norm(ebits)
     

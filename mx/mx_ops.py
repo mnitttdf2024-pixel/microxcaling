@@ -180,6 +180,7 @@ def _quantize_mx(
     round="nearest",
     flush_fp32_subnorms=False,
     custom_cuda=False,
+    scale_elem_format=None,
 ):
     """Function used for MX* quantization
     """
@@ -197,6 +198,16 @@ def _quantize_mx(
     custom_cuda = custom_cuda and round in RoundingMode.string_enums()
 
     ebits, mbits, emax, max_norm, _ = _get_format_params(elem_format)
+
+    # Get scale format params if using mantissa-aware scale (e.g., E5M3)
+    scale_ebits, scale_mbits, scale_max_norm = 0, 0, 0.0
+    if scale_elem_format is not None:
+        if type(scale_elem_format) is str:
+            scale_elem_format = ElemFormat.from_str(scale_elem_format)
+        s_ebits, s_mbits, _, s_max_norm, _ = _get_format_params(scale_elem_format)
+        scale_ebits = s_ebits
+        scale_mbits = s_mbits
+        scale_max_norm = s_max_norm
 
     # Use quantize_mx_by_tile when there is only a single shared axis and
     # - The block size is small, OR
@@ -220,6 +231,9 @@ def _quantize_mx(
                 axis,
                 flush_fp32_subnorms,
                 RoundingMode[round],
+                scale_ebits,
+                scale_mbits,
+                scale_max_norm,
             )
             return A
 
@@ -253,43 +267,70 @@ def _quantize_mx(
             A = ce.funcs.quantize_mx_func_cuda(
                 A, scale_bits, ebits, mbits, max_norm,
                 max_values, axis,
-                flush_fp32_subnorms, RoundingMode[round]);
+                flush_fp32_subnorms, RoundingMode[round],
+                scale_ebits, scale_mbits, scale_max_norm);
 
         elif A.device.type == "cpu":
             from . import custom_extensions as ce
             A = ce.funcs.quantize_mx_func_cpp(
                 A, scale_bits, ebits, mbits, max_norm,
                 max_values, axis,
-                flush_fp32_subnorms, RoundingMode[round]);
+                flush_fp32_subnorms, RoundingMode[round],
+                scale_ebits, scale_mbits, scale_max_norm);
 
         else:
             raise ValueError("Unrecognized device type %s" % A.device.type)
     else:
-        # Get shared exponents
-        shared_exp = _shared_exponents(
-            A, method=shared_exp_method, axes=shared_exp_axes, ebits=0,
-        )
+        if scale_elem_format is not None:
+            # Mantissa-aware scale path (E5M3)
+            # Compute max absolute value per block
+            max_abs = A
+            for ax in shared_exp_axes:
+                max_abs = torch.max(torch.abs(max_abs), dim=ax, keepdim=True).values
 
-        # Flush subnormal FP32 inputs to zero
-        if flush_fp32_subnorms:
-            A = A * (shared_exp > -FP32_EXPONENT_BIAS).type(A.dtype)
+            # Compute ideal scale and quantize it to the scale format
+            scale = max_abs / max_norm
+            scale = _quantize_elemwise_core(
+                scale, scale_mbits, scale_ebits, scale_max_norm,
+                round=round, allow_denorm=True, saturate_normals=True,
+                custom_cuda=False,
+            )
+            # Avoid division by zero for all-zero blocks
+            scale = torch.where(scale == 0, torch.ones_like(scale), scale)
 
-        # Offset the max exponent by the largest representable exponent
-        # in the element data format
-        shared_exp = shared_exp - emax
-
-        scale_emax = 2**(scale_bits-1) - 1
-        shared_exp[shared_exp > scale_emax] = float("NaN")
-        shared_exp[shared_exp < -scale_emax] = -scale_emax
-
-        A = A / (2**shared_exp)
-
-        A = _quantize_elemwise_core(
+            A = A / scale
+            A = _quantize_elemwise_core(
                 A, mbits, ebits, max_norm, round=round,
                 allow_denorm=True, saturate_normals=True,
-                custom_cuda=custom_cuda)
+                custom_cuda=False,
+            )
+            A = A * scale
+        else:
+            # Get shared exponents
+            shared_exp = _shared_exponents(
+                A, method=shared_exp_method, axes=shared_exp_axes, ebits=0,
+            )
 
-        A = A * (2**shared_exp)
+            # Flush subnormal FP32 inputs to zero
+            if flush_fp32_subnorms:
+                A = A * (shared_exp > -FP32_EXPONENT_BIAS).type(A.dtype)
+
+            # Offset the max exponent by the largest representable exponent
+            # in the element data format
+            shared_exp = shared_exp - emax
+
+            scale_emax = 2**(scale_bits-1) - 1
+            shared_exp[shared_exp > scale_emax] = float("NaN")
+            shared_exp[shared_exp < -scale_emax] = -scale_emax
+
+            A = A / (2**shared_exp)
+
+            A = _quantize_elemwise_core(
+                    A, mbits, ebits, max_norm, round=round,
+                    allow_denorm=True, saturate_normals=True,
+                    custom_cuda=custom_cuda)
+
+            A = A * (2**shared_exp)
 
     # Undo tile reshaping
     if block_size:
@@ -322,10 +363,13 @@ def quantize_mx_op(
     else:
         scale_bits = mx_specs["scale_bits"]
 
+    scale_elem_format = mx_specs.get("scale_elem_format", None)
+
     return _quantize_mx(
             A, scale_bits,
             elem_format, block_size=block_size,
             axes=axes, round=round,
             shared_exp_method=mx_specs["shared_exp_method"],
             flush_fp32_subnorms=mx_specs["mx_flush_fp32_subnorms"],
-            custom_cuda=mx_specs["custom_cuda"])
+            custom_cuda=mx_specs["custom_cuda"],
+            scale_elem_format=scale_elem_format)

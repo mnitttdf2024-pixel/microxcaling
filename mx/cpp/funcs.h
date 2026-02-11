@@ -22,7 +22,10 @@ torch::Tensor quantize_mx_cuda(
     const torch::Tensor max_values,
     const int axis,
     const bool flush_fp32_subnorms = false,
-    const RoundingMode rounding_mode = rd_away
+    const RoundingMode rounding_mode = rd_away,
+    const int scale_ebits = 0,
+    const int scale_mbits = 0,
+    const float scale_max_norm = 0.0f
 );
 
 torch::Tensor quantize_mx_by_tile_cuda(
@@ -34,7 +37,10 @@ torch::Tensor quantize_mx_by_tile_cuda(
     const int tile_size,
     const int axis,
     const bool flush_fp32_subnorms = false,
-    const RoundingMode rounding_mode = rd_away
+    const RoundingMode rounding_mode = rd_away,
+    const int scale_ebits = 0,
+    const int scale_mbits = 0,
+    const float scale_max_norm = 0.0f
 );
 
 torch::Tensor quantize_elemwise_cuda(
@@ -71,21 +77,36 @@ void quantize_mx_cpp(
     const int post_axis_size,
     const bool flush_fp32_subnorms,
     const RoundingMode rounding_mode,
-    T* B_data
+    T* B_data,
+    const int scale_ebits = 0,
+    const int scale_mbits = 0,
+    const float scale_max_norm = 0.0f
 ) {
 
     // Loop over dimension before shared axis
     for (int i = 0; i < pre_axis_size; i++) {
     // Loop over dimension after shared axis
     for (int j = 0; j < post_axis_size; j++) {
-        // Get shared exponent
         const long m_i = i * post_axis_size + j;
-        int shared_exp = (int) get_biased_exponent(max_data[m_i]);
-        bool flush_tile = (shared_exp == 0 && flush_fp32_subnorms);
+        const float max_elem = as_float(max_data[m_i]);
 
-        // Compute the shared scale
-        const float scale = mx_get_shared_scale(
-              shared_exp, scale_bits, elem_max_norm);
+        float scale;
+        bool flush_tile;
+
+        if (scale_ebits > 0) {
+            // E5M3-style scale with mantissa precision
+            flush_tile = (max_elem == 0.0f);
+            scale = mx_get_shared_scale_e5m3(
+                max_elem, elem_max_norm,
+                scale_ebits, scale_mbits, scale_max_norm,
+                rounding_mode);
+        } else {
+            // E8M0-style scale (pure power of 2) — original path
+            int shared_exp = (int) get_biased_exponent(max_elem);
+            flush_tile = (shared_exp == 0 && flush_fp32_subnorms);
+            scale = mx_get_shared_scale(
+                shared_exp, scale_bits, elem_max_norm);
+        }
 
         // Loop over axis
         for (int k = 0; k < axis_size; k++) {

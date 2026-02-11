@@ -21,6 +21,9 @@ __global__ void quantize_mx_cuda_kernel(
     const int post_axis_size,
     const bool flush_fp32_subnorms,
     const RoundingMode rounding_mode,
+    const int scale_ebits,
+    const int scale_mbits,
+    const float scale_max_norm,
     T* __restrict__ output
 ) {
     const long offset = blockDim.x * blockIdx.x + threadIdx.x;
@@ -30,16 +33,28 @@ __global__ void quantize_mx_cuda_kernel(
     const long post_axis_i = offset % post_axis_size;
     const long pre_axis_i = offset / (post_axis_size * axis_size);
 
-    // Get shared exponent
+    // Get max element for this block
     const long m_i = pre_axis_i * post_axis_size + post_axis_i;
     const float max_elem = as_float(max_values[m_i]);
-    int shared_exp = (int) get_biased_exponent(max_elem);
-    bool flush_tile = (shared_exp == 0 && flush_fp32_subnorms);
 
-    // Compute the shared scale
-    const float scale = mx_get_shared_scale(
-          shared_exp, scale_bits, elem_max_norm);
-    
+    float scale;
+    bool flush_tile;
+
+    if (scale_ebits > 0) {
+        // E5M3-style scale with mantissa precision
+        flush_tile = (max_elem == 0.0f);
+        scale = mx_get_shared_scale_e5m3(
+            max_elem, elem_max_norm,
+            scale_ebits, scale_mbits, scale_max_norm,
+            rounding_mode);
+    } else {
+        // E8M0-style scale (pure power of 2) — original path
+        int shared_exp = (int) get_biased_exponent(max_elem);
+        flush_tile = (shared_exp == 0 && flush_fp32_subnorms);
+        scale = mx_get_shared_scale(
+            shared_exp, scale_bits, elem_max_norm);
+    }
+
     // quantize_mx_elem is overloaded for fp32/bf16
     output[offset] = quantize_mx_elem(
         input[offset], scale, flush_tile, elem_ebits, elem_mbits,
@@ -65,6 +80,9 @@ __global__ void quantize_mx_innermost_cuda_kernel (
     const int tile_size,
     const bool flush_fp32_subnorms,
     const RoundingMode rounding_mode,
+    const int scale_ebits,
+    const int scale_mbits,
+    const float scale_max_norm,
     T* __restrict__ out
 ) {
     const long offset = blockDim.x * blockIdx.x + threadIdx.x;
@@ -77,13 +95,24 @@ __global__ void quantize_mx_innermost_cuda_kernel (
         float _tmp = __shfl_xor_sync(0xFFFFFFFF, abs_elem, mask);
         abs_elem = (_tmp > abs_elem) || isnan(_tmp) ? _tmp : abs_elem;
     }
-    int shared_exp = get_biased_exponent(abs_elem);
 
-    bool flush_tile = (shared_exp == 0 && flush_fp32_subnorms);
+    float scale;
+    bool flush_tile;
 
-    // Compute the shared scale
-    const float scale = mx_get_shared_scale(
-          shared_exp, scale_bits, elem_max_norm);
+    if (scale_ebits > 0) {
+        // E5M3-style scale with mantissa precision
+        flush_tile = (abs_elem == 0.0f);
+        scale = mx_get_shared_scale_e5m3(
+            abs_elem, elem_max_norm,
+            scale_ebits, scale_mbits, scale_max_norm,
+            rounding_mode);
+    } else {
+        // E8M0-style scale (pure power of 2) — original path
+        int shared_exp = get_biased_exponent(abs_elem);
+        flush_tile = (shared_exp == 0 && flush_fp32_subnorms);
+        scale = mx_get_shared_scale(
+            shared_exp, scale_bits, elem_max_norm);
+    }
 
     out[offset] = (T)quantize_mx_elem(
         elem, scale, flush_tile, elem_ebits, elem_mbits,
@@ -109,6 +138,9 @@ __global__ void quantize_mx_by_tile_cuda_kernel (
     const int post_axis_size,
     const bool flush_fp32_subnorms,
     const RoundingMode rounding_mode,
+    const int scale_ebits,
+    const int scale_mbits,
+    const float scale_max_norm,
     T* __restrict__ out
 ) {
     const long offset = blockDim.x * blockIdx.x + threadIdx.x;
@@ -127,7 +159,7 @@ __global__ void quantize_mx_by_tile_cuda_kernel (
         adjusted_tile_size = tile_size;
     }
 
-    // Find biased shared_exp
+    // Find max absolute value in the tile
     float abs_max_value = 0.0f;
     for (int i = 0; i < adjusted_tile_size; i++) {
         long in_i = pre_axis_i * axis_size * post_axis_size +
@@ -137,13 +169,24 @@ __global__ void quantize_mx_by_tile_cuda_kernel (
         const float abs_elem = fabsf(elem);
         abs_max_value = (abs_elem > abs_max_value) || isnan(abs_elem) ? abs_elem : abs_max_value;
     }
-    int shared_exp = get_biased_exponent(abs_max_value);
 
-    bool flush_tile = (shared_exp == 0 && flush_fp32_subnorms);
+    float scale;
+    bool flush_tile;
 
-    // Compute the shared scale
-    const float scale = mx_get_shared_scale(
-          shared_exp, scale_bits, elem_max_norm);
+    if (scale_ebits > 0) {
+        // E5M3-style scale with mantissa precision
+        flush_tile = (abs_max_value == 0.0f);
+        scale = mx_get_shared_scale_e5m3(
+            abs_max_value, elem_max_norm,
+            scale_ebits, scale_mbits, scale_max_norm,
+            rounding_mode);
+    } else {
+        // E8M0-style scale (pure power of 2) — original path
+        int shared_exp = get_biased_exponent(abs_max_value);
+        flush_tile = (shared_exp == 0 && flush_fp32_subnorms);
+        scale = mx_get_shared_scale(
+            shared_exp, scale_bits, elem_max_norm);
+    }
 
     // Loop over bounding box to quantize
     for (int i = 0; i < adjusted_tile_size; i++) {

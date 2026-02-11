@@ -29,7 +29,10 @@ torch::Tensor quantize_mx_func_cpp(
     torch::Tensor max_values,  // Max values in each block
     int axis, // Axis along which exponents are shared
     const bool flush_fp32_subnorms,
-    const int rmode = 0
+    const int rmode = 0,
+    const int scale_ebits = 0,
+    const int scale_mbits = 0,
+    const float scale_max_norm = 0.0f
 ) {
     const int ndim = A.dim();
     AT_ASSERTM(1 <= ndim && ndim <= 5, " number of dims outside of range [1,5]");
@@ -64,7 +67,8 @@ torch::Tensor quantize_mx_func_cpp(
             axis_size, pre_axis_size, post_axis_size,
             flush_fp32_subnorms,
             rounding_mode,
-            B.data_ptr<float>()
+            B.data_ptr<float>(),
+            scale_ebits, scale_mbits, scale_max_norm
         );
     }
     else if (A.dtype() == torch::ScalarType::Half) {
@@ -76,7 +80,8 @@ torch::Tensor quantize_mx_func_cpp(
             axis_size, pre_axis_size, post_axis_size,
             flush_fp32_subnorms,
             rounding_mode,
-            B.data_ptr<at::Half>()
+            B.data_ptr<at::Half>(),
+            scale_ebits, scale_mbits, scale_max_norm
         );
     }
     else if (A.dtype() == torch::ScalarType::BFloat16) {
@@ -88,7 +93,8 @@ torch::Tensor quantize_mx_func_cpp(
             axis_size, pre_axis_size, post_axis_size,
             flush_fp32_subnorms,
             rounding_mode,
-            B.data_ptr<at::BFloat16>()
+            B.data_ptr<at::BFloat16>(),
+            scale_ebits, scale_mbits, scale_max_norm
         );
     }
     else {
@@ -104,7 +110,7 @@ void quantize_tensor(const torch::Tensor& input, torch::Tensor& output,
                      bool allow_denorm) {
     auto i_data = input.data_ptr<T>();
     auto o_data = output.data_ptr<T>();
-    long get_total_size = input.numel();  
+    long get_total_size = input.numel();
     // Explicitly cast int to enum
     RoundingMode rounding_mode = static_cast<RoundingMode>(rmode);
     for (long i = 0; i < get_total_size; i++) {
@@ -160,7 +166,10 @@ torch::Tensor quantize_mx_func_cuda(
     torch::Tensor max_values, // Max values along axis of interest
     int axis,  // Axis along which exponents are shared
     const bool flush_fp32_subnorms = false,
-    const int rmode = 0
+    const int rmode = 0,
+    const int scale_ebits = 0,
+    const int scale_mbits = 0,
+    const float scale_max_norm = 0.0f
 ) {
     CHECK_INPUT(A);
     AT_ASSERTM(axis < A.dim(), " quantize_mx_func_cuda axis exceeds input dimensions");
@@ -171,7 +180,8 @@ torch::Tensor quantize_mx_func_cuda(
 
     return quantize_mx_cuda(
         A, scale_bits, elem_ebits, elem_mbits, elem_max_norm,
-        max_values, axis, flush_fp32_subnorms, rounding_mode);
+        max_values, axis, flush_fp32_subnorms, rounding_mode,
+        scale_ebits, scale_mbits, scale_max_norm);
 }
 
 torch::Tensor quantize_mx_by_tile_func_cuda(
@@ -183,7 +193,10 @@ torch::Tensor quantize_mx_by_tile_func_cuda(
     int tile_size,
     int axis,
     const bool flush_fp32_subnorms = false,
-    const int rmode = 0
+    const int rmode = 0,
+    const int scale_ebits = 0,
+    const int scale_mbits = 0,
+    const float scale_max_norm = 0.0f
 ) {
     CHECK_INPUT(A);
     AT_ASSERTM(axis < A.dim(), " quantize_mx_by_tile axis exceeds input dimensions");
@@ -193,7 +206,8 @@ torch::Tensor quantize_mx_by_tile_func_cuda(
 
     return quantize_mx_by_tile_cuda(
         A, scale_bits, elem_ebits, elem_mbits, elem_max_norm,
-        tile_size, axis, flush_fp32_subnorms, rounding_mode);
+        tile_size, axis, flush_fp32_subnorms, rounding_mode,
+        scale_ebits, scale_mbits, scale_max_norm);
 }
 
 torch::Tensor quantize_elemwise_func_cuda(

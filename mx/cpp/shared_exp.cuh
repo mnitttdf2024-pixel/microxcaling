@@ -2,6 +2,7 @@
 #define PYT_MX_SHARED_EXP_CUH
 
 #include "common.cuh"
+#include "quantize.cuh"
 
 //-----------------------------------------------------------------------
 // Bound the shared_exp based on ebits
@@ -46,6 +47,39 @@ float mx_get_shared_scale(
 
     // Construct scale
     return construct_float(0, shared_exp, scale_mant);
+}
+
+//-----------------------------------------------------------------------
+// Compute shared scale for MX with mantissa-aware scale format (E5M3).
+// Instead of a pure power-of-2 (E*M0), quantize the scale itself to
+// the given floating-point format, preserving mantissa precision.
+//-----------------------------------------------------------------------
+__host__ __device__ __forceinline__
+float mx_get_shared_scale_e5m3(
+    float max_elem,
+    const float elem_max_norm,
+    const int scale_ebits,
+    const int scale_mbits,
+    const float scale_max_norm,
+    const RoundingMode rounding_mode
+) {
+    // If block is all zeros, return scale=1 to avoid division by zero
+    if (max_elem == 0.0f) return 1.0f;
+
+    // Compute ideal scale: maps max element into elem format range
+    float scale = max_elem / elem_max_norm;
+
+    // Quantize the scale to E5M3 format
+    scale = quantize_elemwise(
+        scale, scale_mbits, scale_ebits, scale_max_norm,
+        rounding_mode, true, true
+    );
+
+    // Guard: if scale quantized to zero (very small input),
+    // return 1 to avoid division by zero (block will flush to zero)
+    if (scale == 0.0f) return 1.0f;
+
+    return scale;
 }
 
 #endif

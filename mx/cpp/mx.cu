@@ -19,7 +19,10 @@ torch::Tensor quantize_mx_cuda(
     const torch::Tensor max_values,
     const int axis,
     const bool flush_fp32_subnorms = false,
-    const RoundingMode rounding_mode = rd_away
+    const RoundingMode rounding_mode = rd_away,
+    const int scale_ebits = 0,
+    const int scale_mbits = 0,
+    const float scale_max_norm = 0.0f
 ) {
     at::Device device = input.device();
     const at::cuda::CUDAGuard device_guard{device};
@@ -67,6 +70,9 @@ torch::Tensor quantize_mx_cuda(
             post_axis_size,
             flush_fp32_subnorms,
             rounding_mode,
+            scale_ebits,
+            scale_mbits,
+            scale_max_norm,
             output.data_ptr<float>()
         );
     }
@@ -83,6 +89,9 @@ torch::Tensor quantize_mx_cuda(
             post_axis_size,
             flush_fp32_subnorms,
             rounding_mode,
+            scale_ebits,
+            scale_mbits,
+            scale_max_norm,
             output.data_ptr<at::Half>()
         );
     }
@@ -99,6 +108,9 @@ torch::Tensor quantize_mx_cuda(
             post_axis_size,
             flush_fp32_subnorms,
             rounding_mode,
+            scale_ebits,
+            scale_mbits,
+            scale_max_norm,
             output.data_ptr<at::BFloat16>()
         );
     }
@@ -122,7 +134,10 @@ torch::Tensor quantize_mx_by_tile_cuda(
     const int tile_size,
     const int axis,
     const bool flush_fp32_subnorms = false,
-    const RoundingMode rounding_mode = rd_away
+    const RoundingMode rounding_mode = rd_away,
+    const int scale_ebits = 0,
+    const int scale_mbits = 0,
+    const float scale_max_norm = 0.0f
 ) {
     at::Device device = input.device();
     const at::cuda::CUDAGuard device_guard{device};
@@ -177,6 +192,9 @@ torch::Tensor quantize_mx_by_tile_cuda(
                 tsize,
                 flush_fp32_subnorms,
                 rounding_mode,
+                scale_ebits,
+                scale_mbits,
+                scale_max_norm,
                 output.data_ptr<float>()
             );
         }
@@ -191,6 +209,9 @@ torch::Tensor quantize_mx_by_tile_cuda(
                 tsize,
                 flush_fp32_subnorms,
                 rounding_mode,
+                scale_ebits,
+                scale_mbits,
+                scale_max_norm,
                 output.data_ptr<at::Half>()
             );
         }
@@ -205,6 +226,9 @@ torch::Tensor quantize_mx_by_tile_cuda(
                 tsize,
                 flush_fp32_subnorms,
                 rounding_mode,
+                scale_ebits,
+                scale_mbits,
+                scale_max_norm,
                 output.data_ptr<at::BFloat16>()
             );
         }
@@ -240,6 +264,9 @@ torch::Tensor quantize_mx_by_tile_cuda(
                 post_axis_size,
                 flush_fp32_subnorms,
                 rounding_mode,
+                scale_ebits,
+                scale_mbits,
+                scale_max_norm,
                 output.data_ptr<float>()
             );
         }
@@ -257,6 +284,9 @@ torch::Tensor quantize_mx_by_tile_cuda(
                 post_axis_size,
                 flush_fp32_subnorms,
                 rounding_mode,
+                scale_ebits,
+                scale_mbits,
+                scale_max_norm,
                 output.data_ptr<at::Half>()
             );
         }
@@ -274,6 +304,9 @@ torch::Tensor quantize_mx_by_tile_cuda(
                 post_axis_size,
                 flush_fp32_subnorms,
                 rounding_mode,
+                scale_ebits,
+                scale_mbits,
+                scale_max_norm,
                 output.data_ptr<at::BFloat16>()
             );
         }
